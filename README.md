@@ -4,14 +4,14 @@ A tiny macOS menu bar app that shows the wattage your MacBook is charging at. It
 
 ![Trickle in the menu bar](docs/screenshot.png)
 
-No settings window, no Dock icon, no network access, no dependencies. One Swift file, about 250 lines.
+No settings window, no Dock icon, no network access, no dependencies. One Swift file, about 300 lines.
 
 ## Features
 
 - Live charging wattage in the menu bar, refreshed every 2 seconds
 - Hidden when you are on battery, fully charged, or held at a charge limit. It stays up when the Mac draws more than the charger supplies, which makes battery current go negative
-- Click it to see whether the battery is charging, losing, or holding, and how that splits between the Mac, the charger, and the battery
-- The menu also shows power into the battery, power from the charger, the charger's rated wattage, and battery percentage
+- Click it to see whether the battery is charging, losing, or holding, and its percentage
+- The menu shows what the Mac is using, what the charger supplies out of its rated wattage, and what goes into the battery. The figures stay live while the menu is open
 - Choose which number the menu bar shows: power into the battery (default) or power from the charger
 - Launch at Login toggle in the menu (macOS 13 or later)
 
@@ -53,7 +53,7 @@ Apps you build yourself aren't quarantined, so there's no Gatekeeper prompt.
 
 **Nothing appears when I open it.** That's expected unless the Mac is actively charging. Plug in a charger with the battery below full and the bolt will show up within a couple of seconds. On MacBooks with a notch, a crowded menu bar can also push items behind the notch.
 
-**The menu says "Losing battery".** The charger is connected, and macOS still reports charging, but the Mac is using more than the adapter supplies. The battery covers the difference, so the percentage can fall while the bolt is showing. The second menu line is the split: what the Mac is using, what the charger is delivering, and what the battery is covering. Within 1W of zero the menu says **Holding** instead.
+**The menu says "Losing battery".** The charger is connected, and macOS still reports charging, but the Mac is using more than the adapter supplies. The battery covers the difference, so the percentage can fall while the bolt is showing. The menu shows the split: what the Mac is using, what the charger supplies, and what the battery covers. Within 1W of zero the menu says **Holding** instead.
 
 **Start at login.** Click the item and tick **Launch at Login** (macOS 13 or later). On macOS 12, add Trickle under System Settings, General, Login Items instead.
 
@@ -69,9 +69,9 @@ There are three different numbers, measured at different points:
 | From charger | 96W | What reaches the Mac. The difference is lost as heat in the brick |
 | Into battery | 35W | What's left after the Mac takes what it needs to run |
 
-So with those numbers the Mac itself is using about 61W, and the rest goes into the battery. The menu's second line is that split. If you want the figure closest to your wall meter, click the item and choose **Show power from charger**.
+So with those numbers the Mac itself is using about 61W, and the rest goes into the battery. The menu shows that split. If you want the figure closest to your wall meter, click the item and choose **Show power from charger**.
 
-If the Mac uses more than the charger delivers, "into battery" goes negative and the menu says **Losing battery**. The menu bar can still show a positive "from charger" number. That is the charger doing its job while the battery makes up the rest.
+If the Mac uses more than the charger delivers, the menu says **Losing battery** and **Into battery** becomes **Battery covers**. If the menu bar shows power into the battery, that number goes negative. If it shows power from the charger, the number stays positive. That is the charger doing its job while the battery makes up the rest.
 
 Charging also slows down on its own as the battery passes roughly 80%, because macOS tapers charging to protect the battery.
 
