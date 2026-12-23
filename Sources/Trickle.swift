@@ -90,23 +90,89 @@ func paceTitle(_ pace: Pace) -> String {
     }
 }
 
-func headroomTitle(batteryWatts: Double, input: Double?, load: Double?) -> String? {
-    var parts: [String] = []
-    if let load, load > 0 { parts.append("Mac " + format(load)) }
-    if let input, input > 0 { parts.append("charger " + format(input)) }
-    switch pace(of: batteryWatts) {
-    case .charging:
-        parts.append(format(batteryWatts) + " into the battery")
-    case .losing:
-        parts.append("battery covering " + format(abs(batteryWatts)))
-    case .holding:
-        break
+struct Row {
+    let label: String
+    let value: String
+}
+
+// Where the power comes from and where it goes. Without charger figures (Intel)
+// only the charger's rating and the battery are known.
+func rows(for r: Reading) -> [Row] {
+    var rows: [Row] = []
+    if let load = r.systemLoad { rows.append(Row(label: "Mac is using", value: format(load))) }
+
+    let rating = r.adapterRating.map { "\($0)W" }
+    if let input = r.inputWatts {
+        let value = rating.map { "\(format(input)) of \($0)" } ?? format(input)
+        rows.append(Row(label: "Charger supplies", value: value))
+    } else if let rating {
+        rows.append(Row(label: "Charger rating", value: rating))
     }
-    return parts.isEmpty ? nil : parts.joined(separator: " · ")
+
+    switch pace(of: r.batteryWatts) {
+    case .losing: rows.append(Row(label: "Battery covers", value: format(abs(r.batteryWatts))))
+    case .charging, .holding: rows.append(Row(label: "Into battery", value: format(r.batteryWatts)))
+    }
+    return rows
 }
 
 func format(_ watts: Double) -> String {
     abs(watts) < 10 ? String(format: "%.1fW", watts) : String(format: "%.0fW", watts)
+}
+
+// The readings at the top of the menu. macOS dims menu items that do nothing
+// when clicked, whatever colour they ask for, so these are drawn in a view.
+final class ReadingsView: NSView {
+    private let stack = NSStackView()
+
+    init() {
+        super.init(frame: .zero)
+        stack.orientation = .vertical
+        stack.spacing = 4
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 5),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -5),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 30),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+        ])
+        // The menu can be wider than this view. Stretch to match it.
+        autoresizingMask = [.width]
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func show(title: Row, rows: [Row]) {
+        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let size = NSFont.menuFont(ofSize: 0).pointSize
+        add(title, font: .systemFont(ofSize: size, weight: .semibold), labelColor: .labelColor)
+        for row in rows {
+            add(row, font: .menuFont(ofSize: 0), labelColor: .secondaryLabelColor)
+        }
+        // VoiceOver reads the readings as one line.
+        setAccessibilityLabel(([title] + rows).map { "\($0.label) \($0.value)" }.joined(separator: ", "))
+        // Keep the width the menu gave the view, and only fit the height.
+        let fit = fittingSize
+        setFrameSize(NSSize(width: max(frame.width, fit.width, 250), height: fit.height))
+    }
+
+    private func add(_ row: Row, font: NSFont, labelColor: NSColor) {
+        let label = NSTextField(labelWithString: row.label)
+        label.font = font
+        label.textColor = labelColor
+        let value = NSTextField(labelWithString: row.value)
+        value.font = .monospacedDigitSystemFont(ofSize: font.pointSize, weight: .regular)
+        value.textColor = .labelColor
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let line = NSStackView(views: [label, spacer, value])
+        line.spacing = 12
+        stack.addArrangedSubview(line)
+        line.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+    }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -115,12 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var idleSince: Date?
     private let hideDelay: TimeInterval = 6
 
-    private let paceLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private let headroomLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private let intoBatteryLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private let fromChargerLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private let ratingLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private let percentLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let readings = ReadingsView()
     private let batteryChoice = NSMenuItem(title: "Show power into battery", action: #selector(pickBattery), keyEquivalent: "")
     private let inputChoice = NSMenuItem(title: "Show power from charger", action: #selector(pickInput), keyEquivalent: "")
     private let loginItem = NSMenuItem(title: "Launch at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
@@ -136,11 +197,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         configureButton()
 
         let menu = NSMenu()
-        for line in [paceLine, headroomLine, intoBatteryLine, fromChargerLine, ratingLine, percentLine] {
-            line.isEnabled = false
-            menu.addItem(line)
-        }
-        menu.insertItem(.separator(), at: 2)
+        // Otherwise macOS turns "Show power from charger" back on when there is
+        // no charger figure to show.
+        menu.autoenablesItems = false
+        let readingsItem = NSMenuItem()
+        readingsItem.view = readings
+        menu.addItem(readingsItem)
         menu.addItem(.separator())
         batteryChoice.target = self
         inputChoice.target = self
@@ -154,8 +216,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         updateLoginItem()
         refresh()
-        timer = Timer.scheduledTimer(timeInterval: 2, target: self, selector: #selector(refresh),
-                                     userInfo: nil, repeats: true)
+        // Common modes keep the readings live while the menu is open.
+        let timer = Timer(timeInterval: 2, target: self, selector: #selector(refresh),
+                          userInfo: nil, repeats: true)
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
     }
 
     @objc func pickBattery() { mode = .battery }
@@ -226,21 +291,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.length = NSStatusItem.variableLength
         item.isVisible = true
 
-        paceLine.title = paceTitle(pace(of: r.batteryWatts))
-        if let headroom = headroomTitle(batteryWatts: r.batteryWatts, input: r.inputWatts, load: r.systemLoad) {
-            headroomLine.title = headroom
-            headroomLine.isHidden = false
-        } else {
-            headroomLine.isHidden = true
-        }
-
-        intoBatteryLine.title = "Into battery: " + format(r.batteryWatts)
-        fromChargerLine.title = "From charger: " + (r.inputWatts.map(format) ?? "n/a")
-        fromChargerLine.isHidden = r.inputWatts == nil
-        ratingLine.title = "Charger rating: " + (r.adapterRating.map { "\($0)W" } ?? "n/a")
-        ratingLine.isHidden = r.adapterRating == nil
-        percentLine.title = "Battery: " + (r.percent.map { "\($0)%" } ?? "n/a")
-        percentLine.isHidden = r.percent == nil
+        readings.show(title: Row(label: paceTitle(pace(of: r.batteryWatts)),
+                                 value: r.percent.map { "\($0)%" } ?? ""),
+                      rows: rows(for: r))
 
         batteryChoice.state = mode == .battery ? .on : .off
         inputChoice.state = mode == .input ? .on : .off
